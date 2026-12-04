@@ -490,3 +490,58 @@ test('gallery bids-tidy-names: renames HeuDiConv __dup series from their sidecar
   assert.ok(statSync(join(out, 'dataset_description.json')).nlink > 1);
   assert.equal(r.prov.find((p) => p.action === 'tidy-names').renamed, 9);
 });
+
+test('gallery coinstac-sim-prep: per-site aseg stats and inputspec.json from BIDS + FreeSurfer', () => {
+  const bids = join(root, 'coinstac-bids');
+  const sd = join(bids, 'derivatives', 'freesurfer');
+  const participants = [
+    ['sub-01', '22', 'M', 'true', 'A'], ['sub-02', '47', 'F', 'false', 'B'], ['sub-03', '56', 'M', 'true', 'A'],
+    ['sub-04', 'n/a', 'F', 'false', 'B'], ['sub-05', '73', 'F', 'true', 'B'], ['sub-06', '40', 'M', 'false', 'A'],
+  ];
+  mkdirSync(sd, { recursive: true });
+  writeFileSync(join(bids, 'participants.tsv'), ['participant_id\tage\tsex\tisControl\tsite', ...participants.map((r) => r.join('\t'))].join('\n') + '\n');
+  const aseg = (hippo) => [
+    '# Title Segmentation Statistics',
+    '# Measure BrainSeg, BrainSegVol, Brain Segmentation Volume, 1100000.0, mm^3',
+    '# Measure EstimatedTotalIntraCranialVol, eTIV, Estimated Total Intracranial Volume, 1500000.5, mm^3',
+    '# ColHeaders  Index SegId NVoxels Volume_mm3 StructName normMean normStdDev normMin normMax normRange',
+    `  1  17  4100  ${hippo}  Left-Hippocampus  80 10 30 110 80`,
+    `  2  53  4200  ${hippo + 100}  Right-Hippocampus  81 10 30 110 80`,
+  ].join('\n') + '\n';
+  // sub-01..04 as named; sub-05 with a session suffix; sub-06 has no FreeSurfer output.
+  for (const [i, dir] of ['sub-01', 'sub-02', 'sub-03', 'sub-04', 'sub-05_ses-1'].entries()) {
+    mkdirSync(join(sd, dir, 'stats'), { recursive: true });
+    writeFileSync(join(sd, dir, 'stats', 'aseg.stats'), aseg(4000 + i));
+  }
+
+  const r = runGalleryTool('coinstac-sim-prep.tool.json', { bids_dir: bids, covariates: 'age,sex,isControl', sites: 2 });
+  assert.equal(r.status, 0, r.stderr);
+  const out = join(r.outputDir, 'coinstac-test');
+  const spec = JSON.parse(readFileSync(join(out, 'inputspec.json'), 'utf8'));
+  assert.equal(spec.length, 2);
+  assert.deepEqual(Object.keys(spec[0].covariates.value), ['sub-01_aseg_stats.txt', 'sub-03_aseg_stats.txt']);
+  assert.deepEqual(Object.keys(spec[1].covariates.value), ['sub-02_aseg_stats.txt', 'sub-05_aseg_stats.txt']);
+  assert.deepEqual(spec[0].covariates.value['sub-01_aseg_stats.txt'], { age: 22, sex: 'M', isControl: true });
+  assert.deepEqual(spec[1].data, { fulfilled: true, value: [{ type: 'FreeSurfer', value: ['Left-Hippocampus', 'Right-Hippocampus'] }] });
+  assert.deepEqual(spec[0].lambda, { fulfilled: true, value: 0 });
+  const stats = readFileSync(join(out, 'input', 'local1', 'simulatorRun', 'sub-05_aseg_stats.txt'), 'utf8').trim().split('\n');
+  assert.deepEqual(stats, ['Measure:volume\tsub-05', 'BrainSegVol\t1100000', 'EstimatedTotalIntraCranialVol\t1500000.5', 'Left-Hippocampus\t4004', 'Right-Hippocampus\t4104']);
+  const { summary } = JSON.parse(r.result);
+  assert.deepEqual(summary.skipped.map((s) => s.participant), ['sub-04', 'sub-06']);
+  assert.equal(summary.sites.local0.n, 2);
+  const qa = readFileSync(join(r.outputDir, 'qa.html'), 'utf8');
+  assert.match(qa, /<h2>Covariate balance<\/h2>/);
+  assert.match(qa, /Left-Hippocampus/);
+  assert.ok(summary.qaWarnings.some((w) => /local0 has only 2 participant/.test(w)), JSON.stringify(summary.qaWarnings));
+
+  const bySite = runGalleryTool('coinstac-sim-prep.tool.json', { bids_dir: bids, covariates: 'age', site_column: 'site', layout: 'legacy' });
+  assert.equal(bySite.status, 0, bySite.stderr);
+  const s2 = JSON.parse(bySite.result).summary;
+  assert.deepEqual(s2.sites.local0, { n: 2, group: 'A', participants: ['sub-01', 'sub-03'] });
+  assert.deepEqual(s2.sites.local1, { n: 2, group: 'B', participants: ['sub-02', 'sub-05'] });
+  assert.ok(existsSync(join(bySite.outputDir, 'coinstac-test', 'local1', 'simulatorRun', 'sub-02_aseg_stats.txt')));
+
+  const typo = runGalleryTool('coinstac-sim-prep.tool.json', { bids_dir: bids, covariates: 'age', rois: 'Left-Thalamus-Proper' });
+  assert.notEqual(typo.status, 0);
+  assert.match(typo.stderr, /no aseg\.stats has Left-Thalamus-Proper/);
+});
