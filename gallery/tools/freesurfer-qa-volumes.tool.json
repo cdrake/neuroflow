@@ -1,0 +1,104 @@
+{
+  "$schema": "../../../neuroflow-spec/schemas/0.1/tool.schema.json",
+  "neuroflow": "0.1.0",
+  "kind": "tool",
+  "id": "neuroflow.gallery.tools/freesurfer-qa-volumes",
+  "version": "0.1.0",
+  "description": "Headless Python script that pulls each subject's anatomy (mri/T1.mgz, else orig.mgz or nu.mgz) and segmentation (mri/aseg.mgz by default) out of a FreeSurfer SUBJECTS_DIR as NIfTI, in two parallel lists: the anatomy for niivue-qa-page's volumes and the segmentation, marked as a label volume, for its overlays.",
+  "inputs": {
+    "subjects_dir": {
+      "type": "core:directory",
+      "description": "FreeSurfer SUBJECTS_DIR, e.g. the recon-all output or <bids>/derivatives/freesurfer."
+    },
+    "subjects": {
+      "type": "core:string",
+      "description": "Comma-separated subject folders to include; default every subject with the segmentation.",
+      "optional": true
+    },
+    "segmentation": {
+      "type": "core:string",
+      "description": "Segmentation file under mri/.",
+      "optional": true,
+      "default": "aseg.mgz",
+      "enum": ["aseg.mgz", "aparc+aseg.mgz", "aparc.DKTatlas+aseg.mgz", "aparc.a2009s+aseg.mgz"]
+    },
+    "max_subjects": {
+      "type": "core:integer",
+      "description": "Most subjects to include, in sorted order; each becomes one QA scene.",
+      "optional": true,
+      "default": 20
+    }
+  },
+  "outputs": {
+    "t1": {
+      "type": "core:array<neuro:volume>",
+      "description": "Anatomy volumes, <subject>_T1.nii.gz, in subject order.",
+      "delivery": { "mode": "core:result-dir", "path": "t1" }
+    },
+    "seg": {
+      "type": "core:array<neuro:volume>",
+      "description": "Segmentations as NIfTI label volumes, in the same subject order as t1.",
+      "delivery": { "mode": "core:result-dir", "path": "seg" }
+    },
+    "summary": {
+      "type": "core:json",
+      "description": "Subjects written, skipped (with the reason) and left out by max_subjects.",
+      "delivery": { "mode": "core:result-file" }
+    }
+  },
+  "outputDelivery": { "default": "core:result-dir" },
+  "extensions": {
+    "niivue/ui": {
+      "block": {
+        "id": "freesurfer-qa-volumes",
+        "label": "FreeSurfer QA volumes",
+        "description": "T1 and aseg as NIfTI for a NiiVue QA page.",
+        "category": "Quality",
+        "stage": "publish",
+        "exposedFields": ["subjects", "segmentation"]
+      }
+    },
+    "neuroflow/launch": {
+      "kind": "script",
+      "interpreter": "node",
+      "script": "../scripts/python_tool.mjs",
+      "completion": "exit",
+      "interactive": false,
+      "contract": "../../docs/neuroflow-session-contract.md",
+      "requirements": ["Python 3.10+ with nibabel; set NEUROFLOW_PYTHON to the environment"],
+      "description": "python_tool.mjs checks the Python environment, then calls nf_freesurfer_qa_volumes.run(...), which writes t1/ and seg/ under the output dir."
+    },
+    "neuroflow/python": {
+      "interpreter": {
+        "env": "NEUROFLOW_PYTHON",
+        "paths": ["{{toolDir}}/.venv/bin/python", "~/.venvs/neuroflow/bin/python"],
+        "minVersion": "3.10"
+      },
+      "requirements": ["nibabel"],
+      "singleThread": true,
+      "entry": {
+        "kind": "function",
+        "module": "nf_freesurfer_qa_volumes",
+        "name": "run",
+        "args": ["{{subjects_dir}}", "{{subjects}}", "{{segmentation}}", "{{max_subjects}}"],
+        "result": "summary"
+      },
+      "outputs": { "t1": "t1", "seg": "seg" }
+    },
+    "neuroflow/usage": {
+      "useWhen": ["Checking FreeSurfer segmentations by eye before their volumes are used, e.g. ahead of coinstac-sim-prep."],
+      "preconditions": ["recon-all has finished for each subject: mri/T1.mgz (or orig.mgz) and the segmentation exist."],
+      "effects": ["Writes NIfTI copies under <output dir>/t1 and <output dir>/seg; the SUBJECTS_DIR is not changed."],
+      "duration": { "typicalSeconds": 3, "basis": "About 0.2 s per subject to convert two 256^3 volumes." },
+      "examples": [{ "title": "First 10 subjects with aseg", "inputs": { "subjects_dir": "<subjects_dir>", "max_subjects": 10 } }],
+      "failures": [
+        {
+          "match": { "contains": "has recon-all finished" },
+          "meaning": "No subject folder has the segmentation yet.",
+          "remedy": "Point subjects_dir at a finished recon-all SUBJECTS_DIR.",
+          "retry": "after-fix"
+        }
+      ]
+    }
+  }
+}

@@ -31,6 +31,7 @@ node gallery/validate.mjs        # or: npm run validate:gallery
 | `freesurfer-synthseg.tool.json` | `…tools/freesurfer-synthseg` | explore | script → native CLI | `labels` (with `synthseg.json` colour table), `volumes` (CSV) |
 | `freesurfer-recon-all.tool.json` | `…tools/freesurfer-recon-all` | explore | script → native CLI | `subjects_dir` (directory) |
 | `freesurfer-asegstats.tool.json` | `…tools/freesurfer-asegstats` | publish | script → native CLI | `aseg` (TSV) |
+| `freesurfer-qa-volumes.tool.json` | `…tools/freesurfer-qa-volumes` | publish | script → Python | `t1`, `seg` (result-dirs of NIfTI), `summary` (JSON) |
 | `nifti-header-matlab.tool.json` | `…tools/nifti-header-matlab` | explore | script → MATLAB/Octave | `header` (JSON), `summary` (inline JSON) |
 | `dti-fit.tool.json` | `…tools/dti-fit` | explore | script → Python (DIPY) | `fa`, `md` (NIfTI), `summary` (inline JSON) |
 | `fsl-topup.tool.json` | `…tools/fsl-topup` | explore | script → Python (FSL) | `fieldcoef`, `movpar`, `acqparams`, `b0_corrected(_mean)`, `field_hz`, `brain_mask`, `summary` |
@@ -109,6 +110,13 @@ publishes a NiiVue QA page with the brain mask drawn in red over the original
 T1, so the extraction can be checked slice by slice. It relies on
 `niivue-qa-page`'s `overlays` input (paired with `volumes` by index; set
 `overlay_labels` with a label colormap such as `freesurfer` for segmentations).
+
+`freesurfer-coinstac-qa.neuroflow.json` is the dataset-level step after
+per-subject `freesurfer-recon-all` runs. `freesurfer-qa-volumes` pulls each
+subject's T1 and aseg out of the SUBJECTS_DIR as NIfTI, and `niivue-qa-page`
+publishes one scene per subject with the aseg in FreeSurfer colors over the T1;
+in parallel, `coinstac-sim-prep` writes the coinstac-simulator test folder and its
+site-balance QA page from participants.tsv and the aseg.stats files.
 
 `dicom-reproin-filter-qa.neuroflow.json` is the headless path from a ReproIn
 DICOM session: HeuDiConv → BIDS name tidy → filter → QA page. The tidy step

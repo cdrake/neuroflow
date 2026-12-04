@@ -490,3 +490,29 @@ test('gallery bids-tidy-names: renames HeuDiConv __dup series from their sidecar
   assert.ok(statSync(join(out, 'dataset_description.json')).nlink > 1);
   assert.equal(r.prov.find((p) => p.action === 'tidy-names').renamed, 9);
 });
+
+test('gallery freesurfer-qa-volumes: paired T1 and aseg NIfTI lists from a SUBJECTS_DIR', { skip: !hasNibabel && 'nibabel not importable by python3' }, () => {
+  const sd = join(root, 'fs-subjects');
+  const make = spawnSync(python3, ['-c', `
+import nibabel as nib, numpy as np, os, sys
+sd = sys.argv[1]
+for sub, anat in (('sub-02', 'T1.mgz'), ('sub-01', 'orig.mgz'), ('sub-03', None)):
+    os.makedirs(f'{sd}/{sub}/mri', exist_ok=True)
+    if anat:
+        nib.save(nib.MGHImage(np.arange(64, dtype=np.uint8).reshape(4, 4, 4), np.eye(4)), f'{sd}/{sub}/mri/{anat}')
+    nib.save(nib.MGHImage(np.full((4, 4, 4), 17, dtype=np.int32), np.eye(4)), f'{sd}/{sub}/mri/aseg.mgz')
+os.makedirs(f'{sd}/fsaverage/mri', exist_ok=True)
+`, sd], { encoding: 'utf8' });
+  assert.equal(make.status, 0, make.stderr);
+  const r = runGalleryTool('freesurfer-qa-volumes.tool.json', { subjects_dir: sd });
+  assert.equal(r.status, 0, r.stderr);
+  assert.deepEqual(readdirSync(join(r.outputDir, 't1')).sort(), ['sub-01_T1.nii.gz', 'sub-02_T1.nii.gz']);
+  assert.deepEqual(readdirSync(join(r.outputDir, 'seg')).sort(), ['sub-01_aseg.nii.gz', 'sub-02_aseg.nii.gz']);
+  const { summary } = JSON.parse(r.result);
+  assert.deepEqual(summary.subjects.map((x) => [x.subject, x.anatomy]), [['sub-01', 'orig.mgz'], ['sub-02', 'T1.mgz']]);
+  assert.deepEqual(summary.skipped, [{ subject: 'sub-03', why: 'no T1.mgz, orig.mgz or nu.mgz' }]);
+  const intent = spawnSync(python3, ['-c', 'import nibabel as nib,sys;print(nib.load(sys.argv[1]).header.get_intent()[0])', join(r.outputDir, 'seg', 'sub-01_aseg.nii.gz')], { encoding: 'utf8' });
+  assert.equal(intent.stdout.trim(), 'label');
+  const capped = runGalleryTool('freesurfer-qa-volumes.tool.json', { subjects_dir: sd, max_subjects: 1 });
+  assert.deepEqual(JSON.parse(capped.result).summary.leftOut, ['sub-02', 'sub-03']);
+});

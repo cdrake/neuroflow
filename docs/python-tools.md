@@ -28,6 +28,7 @@ Four gallery tools run on it:
 | `bids-tidy-names` (replace heudiconv `__dup-NN` names with `part`, `sbref` and `run` entities; hardlinks the rest) | `python/nf_bids_tidy.py` | nothing beyond the standard library |
 | `python-volume-filter` (smooth, threshold, z-score or passthrough over anatomical volumes, optionally only those matching `match`) | `python/nf_filter_volumes.py` | nibabel, numpy; scipy optional (NumPy convolution otherwise) |
 | `label-volumes` (per-structure mL from a SynthSeg label map, plus inline totals) | `python/nf_label_volumes.py` | nibabel, numpy |
+| `freesurfer-qa-volumes` (T1 and aseg from a SUBJECTS_DIR as paired NIfTI lists for a NiiVue QA page with label overlays) | `python/nf_freesurfer_qa_volumes.py` | nibabel, numpy |
 | `dti-fit` (FA and MD maps from a DWI series and gradient table) | `python/nf_dti_fit.py` | nibabel, numpy, dipy 1.9+ |
 
 ## How a run works

@@ -1,0 +1,107 @@
+{
+  "$schema": "../../../neuroflow-spec/schemas/0.1/workflow.schema.json",
+  "neuroflow": "0.1.0",
+  "kind": "workflow",
+  "id": "neuroflow.gallery/freesurfer-coinstac-qa",
+  "version": "0.1.0",
+  "description": "Check FreeSurfer segmentations by eye, then prepare a COINSTAC simulator test from them. One branch pulls each subject's T1 and aseg out of the SUBJECTS_DIR and publishes an offline NiiVue QA page with the aseg in FreeSurfer colors over the T1; the other turns participants.tsv and the aseg.stats files into per-site simulator inputs with its own site-balance QA page. Run freesurfer-recon-all per subject first.",
+  "inputs": {
+    "bids_dir": {
+      "type": "neuro:bids-dataset",
+      "description": "BIDS dataset whose participants.tsv holds the covariates."
+    },
+    "subjects_dir": {
+      "type": "core:directory",
+      "description": "FreeSurfer SUBJECTS_DIR with one finished recon-all folder per participant, e.g. <bids_dir>/derivatives/freesurfer."
+    },
+    "covariates": {
+      "type": "core:string",
+      "description": "Comma-separated participants.tsv columns to pass as covariates, e.g. age,sex."
+    },
+    "rois": {
+      "type": "core:string",
+      "description": "Comma-separated aseg structures to regress.",
+      "optional": true,
+      "default": "Left-Hippocampus,Right-Hippocampus"
+    },
+    "sites": {
+      "type": "core:integer",
+      "description": "Simulated sites for a round-robin split; ignored when site_column is set.",
+      "optional": true,
+      "default": 2
+    },
+    "site_column": {
+      "type": "core:string",
+      "description": "participants.tsv column whose values become sites.",
+      "optional": true
+    },
+    "lambda": {
+      "type": "core:number",
+      "description": "Ridge penalty for every site's inputspec entry.",
+      "optional": true,
+      "default": 0
+    },
+    "max_subjects": {
+      "type": "core:integer",
+      "description": "Most subjects shown on the NiiVue QA page (one scene each); COINSTAC prep always uses all of them.",
+      "optional": true,
+      "default": 20
+    }
+  },
+  "steps": {
+    "volumes": {
+      "tool": "neuroflow.gallery.tools/freesurfer-qa-volumes",
+      "stage": "publish",
+      "inputs": {
+        "subjects_dir": { "ref": "inputs.subjects_dir" },
+        "segmentation": { "constant": "aseg.mgz" },
+        "max_subjects": { "ref": "inputs.max_subjects" }
+      }
+    },
+    "niivue_qa": {
+      "tool": "neuroflow.gallery.tools/niivue-qa-page",
+      "stage": "publish",
+      "inputs": {
+        "volumes": { "ref": "steps.volumes.outputs.t1" },
+        "overlays": { "ref": "steps.volumes.outputs.seg" },
+        "overlay_labels": { "constant": true },
+        "overlay_colormap": { "constant": "freesurfer" },
+        "overlay_opacity": { "constant": 0.5 },
+        "title": { "constant": "FreeSurfer aseg QA" }
+      }
+    },
+    "coinstac": {
+      "tool": "neuroflow.gallery.tools/coinstac-sim-prep",
+      "stage": "publish",
+      "inputs": {
+        "bids_dir": { "ref": "inputs.bids_dir" },
+        "subjects_dir": { "ref": "inputs.subjects_dir" },
+        "covariates": { "ref": "inputs.covariates" },
+        "rois": { "ref": "inputs.rois" },
+        "sites": { "ref": "inputs.sites" },
+        "site_column": { "ref": "inputs.site_column" },
+        "lambda": { "ref": "inputs.lambda" }
+      }
+    }
+  },
+  "outputs": {
+    "niivue_qa": {
+      "type": "core:file",
+      "ref": "steps.niivue_qa.outputs.qa_html"
+    },
+    "coinstac_test": {
+      "type": "core:directory",
+      "ref": "steps.coinstac.outputs.coinstac_test"
+    },
+    "site_qa": {
+      "type": "core:file",
+      "ref": "steps.coinstac.outputs.qa_html"
+    }
+  },
+  "extensions": {
+    "neuroflow/mcp": {
+      "title": "FreeSurfer aseg QA (NiiVue) and COINSTAC simulator prep",
+      "maxWaitMs": 600000
+    }
+  }
+}
