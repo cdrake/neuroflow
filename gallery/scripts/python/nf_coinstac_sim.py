@@ -21,6 +21,7 @@ import json
 from pathlib import Path
 
 from neuroflow import session
+from nf_coinstac_qa import write_qa
 
 MISSING = {"", "n/a", "na", "nan"}
 # aseg.stats names eTIV by its short name; asegstats2table prints the long one.
@@ -161,10 +162,18 @@ def run(bids_dir: Path, subjects_dir: Path | None = None, covariates: str = "",
               "lambda": {"fulfilled": True, "value": lam}} for _ in range(n_sites)]
     roi_hits = {r: 0 for r in roi_names}
     per_site: dict[str, list[str]] = {f"local{i}": [] for i in range(n_sites)}
+    qa_cov = {c: {f"local{i}": [] for i in range(n_sites)} for c in cov_names}
+    qa_roi = {r: {f"local{i}": [] for i in range(n_sites)} for r in roi_names}
 
     for (pid, _row, stats, cov), site in zip(included, assign):
         rows = read_aseg_stats(stats)
         names = {n for n, _ in rows}
+        values = dict(rows)
+        for r in roi_names:
+            if r in values:
+                qa_roi[r][f"local{site}"].append(values[r])
+        for c, v in cov.items():
+            qa_cov[c][f"local{site}"].append(v)
         for r in roi_names:
             roi_hits[r] += r in names
         fname = f"{pid}_aseg_stats.txt"
@@ -185,6 +194,17 @@ def run(bids_dir: Path, subjects_dir: Path | None = None, covariates: str = "",
     partial = {r: f"{h} of {len(included)}" for r, h in roi_hits.items() if h < len(included)}
 
     (out / "inputspec.json").write_text(json.dumps(specs, indent=2) + "\n")
+    label = lambda k: f"{k} ({site_labels[k]})" if site_column and site_labels[k] != k else k
+    sites_named = {label(k): v for k, v in per_site.items()}
+    rename = lambda d: {label(k): v for k, v in d.items()}
+    notes = [
+        f"Sites: {'one per value of participants.tsv column ' + repr(site_column) if site_column else 'round-robin over participants sorted by participant_id'}.",
+        f"Regions are FreeSurfer aseg volumes (mm³) from {subjects_dir}; lambda {lam}.",
+        "Flags compare each site's median with the pooled median (more than 1 pooled SD); they are prompts to look, not errors.",
+    ]
+    warnings = write_qa(s.output_path("qa_html"), "COINSTAC simulator prep: QA", sites_named,
+                        {c: rename(v) for c, v in qa_cov.items()}, {r: rename(v) for r, v in qa_roi.items()},
+                        skipped, notes)
     summary = {
         "layout": layout,
         "simulatorDir": "input/local<N>/simulatorRun" if layout == "input" else "local<N>/simulatorRun",
@@ -193,6 +213,7 @@ def run(bids_dir: Path, subjects_dir: Path | None = None, covariates: str = "",
         "rois": roi_names,
         "roisMissingInSome": partial,
         "skipped": skipped,
+        "qaWarnings": warnings,
         "subjectsDir": str(subjects_dir),
     }
     s.log(f"{len(included)} participants over {n_sites} sites, {len(skipped)} skipped")

@@ -529,6 +529,10 @@ test('gallery coinstac-sim-prep: per-site aseg stats and inputspec.json from BID
   const { summary } = JSON.parse(r.result);
   assert.deepEqual(summary.skipped.map((s) => s.participant), ['sub-04', 'sub-06']);
   assert.equal(summary.sites.local0.n, 2);
+  const qa = readFileSync(join(r.outputDir, 'qa.html'), 'utf8');
+  assert.match(qa, /<h2>Covariate balance<\/h2>/);
+  assert.match(qa, /Left-Hippocampus/);
+  assert.ok(summary.qaWarnings.some((w) => /local0 has only 2 participant/.test(w)), JSON.stringify(summary.qaWarnings));
 
   const bySite = runGalleryTool('coinstac-sim-prep.tool.json', { bids_dir: bids, covariates: 'age', site_column: 'site', layout: 'legacy' });
   assert.equal(bySite.status, 0, bySite.stderr);
