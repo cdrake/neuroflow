@@ -21,6 +21,29 @@
       "description": "Largest volume, in MiB of image data, embedded at full resolution (at most 360); larger ones are embedded as a block-averaged preview at 1/2, 1/3, ... resolution that fits, and the page says so.",
       "optional": true,
       "default": 128
+    },
+    "overlays": {
+      "type": "core:array<neuro:volume>",
+      "description": "Volumes drawn over inputs.volumes, paired by index (overlays[i] over volumes[i]), e.g. a brain mask over its T1. Fewer overlays than volumes leaves the rest bare.",
+      "optional": true
+    },
+    "overlay_colormap": {
+      "type": "core:string",
+      "description": "NiiVue colormap for the overlays: a continuous map such as red for masks and stat maps, or a label colormap such as freesurfer when overlay_labels is true.",
+      "optional": true,
+      "default": "red"
+    },
+    "overlay_opacity": {
+      "type": "core:number",
+      "description": "Overlay opacity, 0 to 1.",
+      "optional": true,
+      "default": 0.5
+    },
+    "overlay_labels": {
+      "type": "core:boolean",
+      "description": "Treat the overlays as label maps (segmentations, atlases) and color them with the label colormap named by overlay_colormap.",
+      "optional": true,
+      "default": false
     }
   },
   "outputs": {

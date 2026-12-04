@@ -98,3 +98,26 @@ test('max_embed_mb past what a scene can hold fails the step', () => {
   assert.equal(r.status, 1);
   assert.match(r.stderr, /max_embed_mb must be above 0 and at most 360/);
 });
+
+test('overlays pair with volumes by index and are embedded in the scene', () => {
+  const { r, out, prov } = run('overlay', {
+    volumes: [nifti('base1.nii'), nifti('base2.nii')], overlays: [nifti('mask1.nii')], overlay_colormap: 'red', overlay_opacity: 0.4,
+  });
+  assert.equal(r.status, 0, r.stderr);
+  const index = readFileSync(join(out, 'index.html'), 'utf8');
+  assert.match(index, /base1\.nii \+ mask1\.nii/);
+  assert.doesNotMatch(index, /base2\.nii \+/);
+  assert.equal(prov.at(-1).overlayCount, 1);
+});
+
+test('label overlays use a label colormap', () => {
+  const { r, prov } = run('labels', { volumes: [nifti('t1.nii')], overlays: [nifti('aseg.nii')], overlay_labels: true, overlay_colormap: 'freesurfer' });
+  assert.equal(r.status, 0, r.stderr);
+  assert.equal(prov.at(-1).overlayCount, 1);
+});
+
+test('more overlays than volumes is an error', () => {
+  const { r } = run('toomany', { volumes: [nifti('v.nii')], overlays: [nifti('o1.nii'), nifti('o2.nii')] });
+  assert.notEqual(r.status, 0);
+  assert.match(r.stderr, /2 overlays for 1 volume/);
+});

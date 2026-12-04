@@ -75,6 +75,31 @@ function resolveVolumes(ctx) {
   return []
 }
 
+/**
+ * Overlays paired with inputs.volumes by index: overlays[i] is drawn over
+ * volumes[i]. Fewer overlays than volumes leaves the rest bare; one overlay with
+ * several volumes is an error, since the pairing would be a guess.
+ */
+function resolveOverlays(ctx, volumeCount) {
+  const raw = ctx.inputs?.overlays
+  const list = raw == null ? [] : Array.isArray(raw) ? raw : [raw]
+  if (list.length > volumeCount) throw new Error(`${list.length} overlays for ${volumeCount} volume(s); overlays pair with volumes by index`)
+  const style = {
+    colormap: String(ctx.inputs?.overlay_colormap ?? 'red'),
+    opacity: Number(ctx.inputs?.overlay_opacity ?? 0.5),
+    labels: Boolean(ctx.inputs?.overlay_labels ?? false),
+  }
+  if (!(style.opacity >= 0 && style.opacity <= 1)) throw new Error('overlay_opacity must be between 0 and 1')
+  return { paths: list, style }
+}
+
+/** NiiVue load options for one overlay. A mask or continuous map hides zero; a label map gets its LUT after loading. */
+function overlayOptions(path, label, style) {
+  const o = { url: new File([readFileSync(path)], label), name: label, opacity: style.opacity }
+  if (!style.labels) Object.assign(o, { colormap: style.colormap, cal_min: 0.5 })
+  return o
+}
+
 const escapeHtml = (text) =>
   String(text).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;')
 
@@ -241,7 +266,7 @@ function previewNifti(vol, maxBytes) {
  * Write the offline page with @niivue/nv-ext-save-html. Returns the scene files
  * written, or throws when the extension, NiiVue or esbuild can't be used.
  */
-async function writeExtensionPages(volumePaths, title, out, maxBytes) {
+async function writeExtensionPages(volumePaths, title, out, maxBytes, overlays = { paths: [], style: {} }) {
   const [{ default: NiiVue }, { generateHTML }] = await Promise.all([
     import('@niivue/niivue'),
     import('@niivue/nv-ext-save-html'),
@@ -251,28 +276,33 @@ async function writeExtensionPages(volumePaths, title, out, maxBytes) {
   const scenes = []
   for (const [i, p] of volumePaths.entries()) {
     const label = basename(p)
+    const ov = overlays.paths[i]
+    const ovOpts = () => (ov ? [overlayOptions(ov, basename(ov), overlays.style)] : [])
     let nv = new NiiVue({})
-    await nv.loadVolumes([{ url: new File([readFileSync(p)], label), name: label }])
+    await nv.loadVolumes([{ url: new File([readFileSync(p)], label), name: label }, ...ovOpts()])
     const preview = previewNifti(nv.volumes[0], maxBytes)
     if (preview) {
       console.error(`generate_qa: ${label} is too large to embed; showing a 1/${preview.factor} resolution preview`)
       nv = new NiiVue({})
-      await nv.loadVolumes([{ url: new File([preview.buffer], label.replace(/\.nii(\.gz)?$/i, '.nii')), name: label }])
+      await nv.loadVolumes([{ url: new File([preview.buffer], label.replace(/\.nii(\.gz)?$/i, '.nii')), name: label }, ...ovOpts()])
     }
+    if (ov && overlays.style.labels) await nv.setColormapLabel(1, overlays.style.colormap)
     const html = await generateHTML(nv, {
       niivueBundleSource: bundle.source,
-      title: volumePaths.length === 1 ? title : `${title} · ${label}`,
+      title: volumePaths.length === 1 ? title : `${title} · ${label}${ov ? ` + ${basename(ov)}` : ''}`,
     })
     writeFileSync(join(out, pages[i]), html)
-    scenes.push({ page: pages[i], label: preview ? `${label} (1/${preview.factor} resolution preview)` : label,
+    const shown = ov ? `${label} + ${basename(ov)}` : label
+    scenes.push({ page: pages[i], label: preview ? `${shown} (1/${preview.factor} resolution preview)` : shown,
       previewFactor: preview?.factor })
   }
   if (volumePaths.length !== 1) writeFileSync(join(out, 'index.html'), indexHtml(title, scenes))
   return { scenes, niivue: bundle.version }
 }
 
-function fallbackHtml(volumeNames, title) {
-  const list = JSON.stringify(volumeNames.map((name) => ({ url: name, name })))
+function fallbackHtml(volumeNames, title, overlayNames = [], style = {}) {
+  const list = JSON.stringify(volumeNames.map((name, i) => ({ url: name, name, overlay: overlayNames[i] ?? null })))
+  const ovStyle = JSON.stringify(style)
   return `<!doctype html>
 <html lang="en">
 <head>
@@ -298,16 +328,21 @@ function fallbackHtml(volumeNames, title) {
 <script type="module">
   import { Niivue } from 'https://esm.sh/@niivue/niivue@0.45.0'
   const volumes = ${list}
+  const ovStyle = ${ovStyle}
   const grid = document.getElementById('grid')
   for (const v of volumes) {
     const fig = document.createElement('figure'); fig.className = 'tile'
     const canvas = document.createElement('canvas')
-    const cap = document.createElement('figcaption'); cap.textContent = v.name
+    const cap = document.createElement('figcaption'); cap.textContent = v.overlay ? v.name + ' + ' + v.overlay : v.name
     fig.append(canvas, cap); grid.append(fig)
     try {
       const nv = new Niivue({ backColor: [0.04, 0.05, 0.08, 1], show3Dcrosshair: true })
       await nv.attachToCanvas(canvas)
-      await nv.loadVolumes([{ url: v.url, name: v.name }])
+      const list = [{ url: v.url, name: v.name }]
+      if (v.overlay) list.push(ovStyle.labels ? { url: v.overlay, name: v.overlay, opacity: ovStyle.opacity }
+        : { url: v.overlay, name: v.overlay, opacity: ovStyle.opacity, colormap: ovStyle.colormap, cal_min: 0.5 })
+      await nv.loadVolumes(list)
+      if (v.overlay && ovStyle.labels) await nv.setColormapLabel?.(1, ovStyle.colormap)
     } catch (err) {
       cap.textContent = v.name + ' — failed to load (' + err + ')'
     }
@@ -319,13 +354,10 @@ function fallbackHtml(volumeNames, title) {
 }
 
 /** The CDN page: NiiVue from esm.sh, with the volumes copied beside index.html. */
-function writeFallbackPage(volumePaths, title, out) {
-  const names = []
-  for (const p of volumePaths) {
-    const name = basename(p)
-    try { copyFileSync(p, join(out, name)); names.push(name) } catch { names.push(p) }
-  }
-  writeFileSync(join(out, 'index.html'), fallbackHtml(names, title))
+function writeFallbackPage(volumePaths, title, out, overlays = { paths: [], style: {} }) {
+  const copy = (p) => { const name = basename(p); try { copyFileSync(p, join(out, name)); return name } catch { return p } }
+  const names = volumePaths.map(copy)
+  writeFileSync(join(out, 'index.html'), fallbackHtml(names, title, overlays.paths.map(copy), overlays.style))
   return names
 }
 
@@ -339,21 +371,24 @@ async function main() {
   const missing = volumePaths.filter((p) => !existsSync(p))
   if (missing.length) throw new Error(`volume(s) not found: ${missing.join(', ')}`)
   if (!volumePaths.length) throw new Error('no volumes: set inputs.volumes (or inputs.volumesDir)')
+  const overlays = resolveOverlays(ctx, volumePaths.length)
+  const missingOv = overlays.paths.filter((p) => !existsSync(p))
+  if (missingOv.length) throw new Error(`overlay(s) not found: ${missingOv.join(', ')}`)
 
   let entry
   try {
-    const { scenes, niivue } = await writeExtensionPages(volumePaths, title, out, embedMb * 1024 * 1024)
+    const { scenes, niivue } = await writeExtensionPages(volumePaths, title, out, embedMb * 1024 * 1024, overlays)
     entry = { mode: 'nv-ext-save-html', niivue, scenes: scenes.map((s) => s.page) }
     const previews = scenes.filter((s) => s.previewFactor).map((s) => ({ scene: s.page, factor: s.previewFactor }))
     if (previews.length) Object.assign(entry, { maxEmbedMb: embedMb, previews })
   } catch (err) {
     console.error(`generate_qa: save-html extension unavailable (${err.message ?? err}); writing the esm.sh page`)
-    writeFallbackPage(volumePaths, title, out)
+    writeFallbackPage(volumePaths, title, out, overlays)
     entry = { mode: 'cdn-fallback' }
   }
 
   const indexPath = join(out, 'index.html')
-  appendProvenance({ action: 'qa-page', ...entry, inputCount: volumePaths.length, outputs: { qa_html: 'index.html' } })
+  appendProvenance({ action: 'qa-page', ...entry, inputCount: volumePaths.length, overlayCount: overlays.paths.length, outputs: { qa_html: 'index.html' } })
   console.log(`generate_qa: wrote ${indexPath} [${entry.mode}] with ${volumePaths.length} volume(s)`)
 }
 

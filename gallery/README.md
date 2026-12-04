@@ -104,6 +104,12 @@ inside an allowed data root).
 `filter-qa.neuroflow.json` is fully headless (filter, then QA page), so the
 MCP server (`crates/neuroflow-mcp`) can run it end to end.
 
+`mindgrab-qa.neuroflow.json` skull-strips a T1 with brainchop MindGrab, then
+publishes a NiiVue QA page with the brain mask drawn in red over the original
+T1, so the extraction can be checked slice by slice. It relies on
+`niivue-qa-page`'s `overlays` input (paired with `volumes` by index; set
+`overlay_labels` with a label colormap such as `freesurfer` for segmentations).
+
 `dicom-reproin-filter-qa.neuroflow.json` is the headless path from a ReproIn
 DICOM session: HeuDiConv → BIDS name tidy → filter → QA page. The tidy step
 replaces heudiconv's `__dup-NN` names with BIDS entities (`part-mag`/`part-phase`

@@ -1,0 +1,67 @@
+{
+  "$schema": "../../../neuroflow-spec/schemas/0.1/workflow.schema.json",
+  "neuroflow": "0.1.0",
+  "kind": "workflow",
+  "id": "neuroflow.gallery/mindgrab-qa",
+  "version": "0.1.0",
+  "description": "Skull-strip a T1 with brainchop MindGrab, then publish an offline NiiVue QA page showing the brain mask over the original T1, so the extraction can be checked slice by slice before the brain is used downstream.",
+  "inputs": {
+    "t1": {
+      "type": "neuro:volume",
+      "description": "T1-weighted NIfTI volume."
+    },
+    "border": {
+      "type": "core:integer",
+      "description": "MindGrab border in mm added around the brain mask.",
+      "optional": true,
+      "default": 0
+    },
+    "title": {
+      "type": "core:string",
+      "description": "Heading on the QA page.",
+      "optional": true,
+      "default": "MindGrab brain extraction QA"
+    }
+  },
+  "steps": {
+    "strip": {
+      "tool": "neuroflow.gallery.tools/mindgrab",
+      "stage": "explore",
+      "inputs": {
+        "t1": { "ref": "inputs.t1" },
+        "border": { "ref": "inputs.border" }
+      }
+    },
+    "qa": {
+      "tool": "neuroflow.gallery.tools/niivue-qa-page",
+      "stage": "publish",
+      "inputs": {
+        "volumes": { "ref": "inputs.t1" },
+        "overlays": { "ref": "steps.strip.outputs.brain_mask" },
+        "overlay_colormap": { "constant": "red" },
+        "overlay_opacity": { "constant": 0.4 },
+        "title": { "ref": "inputs.title" }
+      }
+    }
+  },
+  "outputs": {
+    "brain": {
+      "type": "neuro:volume",
+      "ref": "steps.strip.outputs.brain"
+    },
+    "brain_mask": {
+      "type": "neuro:mask",
+      "ref": "steps.strip.outputs.brain_mask"
+    },
+    "qa_html": {
+      "type": "core:file",
+      "ref": "steps.qa.outputs.qa_html"
+    }
+  },
+  "extensions": {
+    "neuroflow/mcp": {
+      "title": "MindGrab skull strip with a NiiVue QA page",
+      "maxWaitMs": 300000
+    }
+  }
+}
