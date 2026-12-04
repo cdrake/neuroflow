@@ -1,0 +1,199 @@
+{
+  "$schema": "../../../neuroflow-spec/schemas/0.1/tool.schema.json",
+  "neuroflow": "0.1.0",
+  "kind": "tool",
+  "id": "neuroflow.gallery.tools/coinstac-sim-prep",
+  "version": "0.1.0",
+  "description": "Headless Python script that builds a COINSTAC simulator test folder from a BIDS dataset with FreeSurfer results. Each participant's stats/aseg.stats becomes the two-column <subject>_aseg_stats.txt that COINSTAC FreeSurfer computations (e.g. coinstac-ssr-fsl) read, placed under input/local<N>/simulatorRun, and inputspec.json gets one entry per simulated site with covariates from participants.tsv, the chosen regions and lambda. Participants are split across sites round-robin, or by a participants.tsv column.",
+  "inputs": {
+    "bids_dir": {
+      "type": "neuro:bids-dataset",
+      "description": "BIDS dataset whose participants.tsv holds the covariates."
+    },
+    "subjects_dir": {
+      "type": "core:directory",
+      "description": "FreeSurfer SUBJECTS_DIR with <participant>/stats/aseg.stats; defaults to <bids_dir>/derivatives/freesurfer.",
+      "optional": true
+    },
+    "covariates": {
+      "type": "core:string",
+      "description": "Comma-separated participants.tsv columns to pass as covariates, e.g. age,sex,isControl. Participants with a blank or n/a value are left out."
+    },
+    "rois": {
+      "type": "core:string",
+      "description": "Comma-separated aseg structures or measures to regress, e.g. Left-Hippocampus,EstimatedTotalIntraCranialVol.",
+      "optional": true,
+      "default": "Left-Hippocampus,Right-Hippocampus"
+    },
+    "sites": {
+      "type": "core:integer",
+      "description": "Number of simulated sites for a round-robin split; ignored when site_column is set.",
+      "optional": true,
+      "default": 2
+    },
+    "site_column": {
+      "type": "core:string",
+      "description": "participants.tsv column whose values become sites (one site per distinct value), e.g. a real acquisition site.",
+      "optional": true
+    },
+    "lambda": {
+      "type": "core:number",
+      "description": "Ridge penalty written to every site's inputspec entry.",
+      "optional": true,
+      "default": 0
+    },
+    "layout": {
+      "type": "core:string",
+      "description": "input: input/local<N>/simulatorRun, as current trendscenter computations use. legacy: local<N>/simulatorRun, as in the COINSTAC development guide.",
+      "optional": true,
+      "default": "input",
+      "enum": [
+        "input",
+        "legacy"
+      ]
+    }
+  },
+  "outputs": {
+    "coinstac_test": {
+      "type": "core:directory",
+      "description": "Copy its contents into the computation's test/ folder, then run coinstac-simulator from the computation root.",
+      "delivery": {
+        "mode": "core:result-dir",
+        "path": "coinstac-test"
+      }
+    },
+    "qa_html": {
+      "type": "core:file",
+      "description": "Self-contained QA page: participants per site, covariate balance and per-site region distributions, with flags for uneven or outlying sites.",
+      "delivery": {
+        "mode": "core:result-file",
+        "path": "qa.html"
+      }
+    },
+    "summary": {
+      "type": "core:json",
+      "description": "Participants per site, skipped participants and why, regions missing from some subjects.",
+      "delivery": {
+        "mode": "core:result-file"
+      }
+    }
+  },
+  "outputDelivery": {
+    "default": "core:result-dir"
+  },
+  "extensions": {
+    "niivue/ui": {
+      "block": {
+        "id": "coinstac-sim-prep",
+        "label": "COINSTAC simulator prep",
+        "description": "Per-site aseg stats and inputspec.json for coinstac-simulator.",
+        "category": "Output",
+        "stage": "publish",
+        "exposedFields": [
+          "covariates",
+          "rois",
+          "sites",
+          "site_column"
+        ]
+      }
+    },
+    "neuroflow/launch": {
+      "kind": "script",
+      "interpreter": "node",
+      "script": "../scripts/python_tool.mjs",
+      "completion": "exit",
+      "interactive": false,
+      "contract": "../../docs/neuroflow-session-contract.md",
+      "requirements": [
+        "Python 3.10+ (standard library only); set NEUROFLOW_PYTHON to choose the interpreter"
+      ],
+      "description": "python_tool.mjs finds a Python interpreter, then calls nf_coinstac_sim.run(...), which writes $NEUROFLOW_OUTPUT_DIR/coinstac-test and qa.html and returns the summary."
+    },
+    "neuroflow/python": {
+      "interpreter": {
+        "env": "NEUROFLOW_PYTHON",
+        "paths": [
+          "{{toolDir}}/.venv/bin/python",
+          "~/.venvs/neuroflow/bin/python"
+        ],
+        "minVersion": "3.10"
+      },
+      "requirements": [],
+      "singleThread": true,
+      "entry": {
+        "kind": "function",
+        "module": "nf_coinstac_sim",
+        "name": "run",
+        "args": [
+          "{{bids_dir}}",
+          "{{subjects_dir}}",
+          "{{covariates}}",
+          "{{rois}}",
+          "{{sites}}",
+          "{{site_column}}",
+          "{{lambda}}",
+          "{{layout}}"
+        ],
+        "result": "summary"
+      },
+      "outputs": {
+        "coinstac_test": "coinstac-test",
+        "qa_html": "qa.html"
+      }
+    },
+    "neuroflow/usage": {
+      "useWhen": [
+        "Testing a COINSTAC FreeSurfer computation (coinstac-ssr-fsl or similar) on real data in coinstac-simulator.",
+        "Run it after freesurfer-recon-all has produced a SUBJECTS_DIR for every participant."
+      ],
+      "avoidWhen": [
+        {
+          "when": "You only need one subject's volume table.",
+          "instead": "neuroflow.gallery.tools/freesurfer-asegstats"
+        }
+      ],
+      "preconditions": [
+        "bids_dir/participants.tsv has participant_id and the covariate columns.",
+        "Each participant has <subjects_dir>/<participant_id>/stats/aseg.stats (the sub- prefix may be dropped, or a _ses-<label> suffix added)."
+      ],
+      "effects": [
+        "Writes <output dir>/coinstac-test with inputspec.json and per-site simulatorRun folders; nothing in bids_dir changes.",
+        "Participants without aseg.stats or with a missing covariate are left out and listed in summary.skipped.",
+        "Writes <output dir>/qa.html; summary.qaWarnings repeats its flags (uneven sites, a constant covariate at a site, a site whose median is more than 1 pooled SD off)."
+      ],
+      "duration": {
+        "typicalSeconds": 1,
+        "basis": "Reads small text files only."
+      },
+      "examples": [
+        {
+          "title": "Three simulated sites with age and sex",
+          "inputs": {
+            "bids_dir": "<bids_dir>",
+            "covariates": "age,sex",
+            "rois": "Left-Hippocampus,Right-Hippocampus",
+            "sites": 3
+          }
+        }
+      ],
+      "failures": [
+        {
+          "match": {
+            "contains": "no aseg.stats has"
+          },
+          "meaning": "A region name in rois appears in no subject's aseg.stats.",
+          "remedy": "Fix the spelling; FreeSurfer 7 names the thalamus Left-Thalamus, FreeSurfer 6 Left-Thalamus-Proper.",
+          "retry": "after-fix"
+        },
+        {
+          "match": {
+            "contains": "participants.tsv has no column"
+          },
+          "meaning": "A covariate or site_column is not a participants.tsv column.",
+          "remedy": "Use a column name the error lists.",
+          "retry": "after-fix"
+        }
+      ]
+    }
+  }
+}
