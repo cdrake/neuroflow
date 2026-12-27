@@ -16,6 +16,7 @@ node gallery/validate.mjs        # or: npm run validate:gallery
 | `bidsvue-ingest.tool.json` | `…tools/bidsvue-ingest` | ingest | script → app CLI (BIDSvue) | `bids_dir` (result-dir) |
 | `heudiconv-reproin.tool.json` | `…tools/heudiconv-reproin` | ingest | script → native CLI | `bids_dir` (result-dir) |
 | `bids-tidy-names.tool.json` | `…tools/bids-tidy-names` | ingest | script → Python | `bids_dir` (result-dir), `summary` (JSON) |
+| `coinstac-sim-prep.tool.json` | `…tools/coinstac-sim-prep` | publish | script → Python | `coinstac_test` (result-dir), `summary` (JSON) |
 | `neurovue.tool.json` | `…tools/neurovue` | explore | uiApp | `correction_patch`, `review_state` (result-file) |
 | `neurovue-review.tool.json` | `…tools/neurovue-review` | explore | script → app CLI (NeuroVue) | `correction_patch`, `review_state`, `review_bundle` (result-file) |
 | `python-volume-filter.tool.json` | `…tools/python-volume-filter` | explore | script → Python | `filtered_volumes` (result-dir) |
