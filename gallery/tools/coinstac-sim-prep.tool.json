@@ -33,7 +33,7 @@
     },
     "site_column": {
       "type": "core:string",
-      "description": "participants.tsv column whose values become sites (one site per distinct value), e.g. a real acquisition site.",
+      "description": "participants.tsv column whose values become sites (one site per distinct value), e.g. a real acquisition site. Participants with a blank or n/a value are left out.",
       "optional": true
     },
     "lambda": {
@@ -158,8 +158,8 @@
       ],
       "effects": [
         "Writes <output dir>/coinstac-test with inputspec.json and per-site simulatorRun folders; nothing in bids_dir changes.",
-        "Participants without aseg.stats or with a missing covariate are left out and listed in summary.skipped.",
-        "Writes <output dir>/qa.html; summary.qaWarnings repeats its flags (uneven sites, a constant covariate at a site, a site whose median is more than 1 pooled SD off)."
+        "Participants without aseg.stats or with a missing covariate or site_column value are left out and listed in summary.skipped.",
+        "Writes <output dir>/qa.html; summary.qaWarnings repeats its flags (uneven sites, a constant covariate at a site, a text covariate whose categories differ across sites, a site whose median is more than 1 pooled SD off)."
       ],
       "duration": {
         "typicalSeconds": 1,

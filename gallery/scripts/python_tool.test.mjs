@@ -541,6 +541,21 @@ test('gallery coinstac-sim-prep: per-site aseg stats and inputspec.json from BID
   assert.deepEqual(s2.sites.local1, { n: 2, group: 'B', participants: ['sub-02', 'sub-05'] });
   assert.ok(existsSync(join(bySite.outputDir, 'coinstac-test', 'local1', 'simulatorRun', 'sub-02_aseg_stats.txt')));
 
+  // sex is always 1 at B, the sites saw different scanners, and sub-04 has no site.
+  writeFileSync(join(bids, 'participants.tsv'), [
+    'participant_id\tsex\tscanner\tage\tsite',
+    'sub-01\t1\ta\t22\tA', 'sub-02\t1\tb\t47\tB', 'sub-03\t2\tb\t56\tA', 'sub-04\t2\tb\t30\tn/a', 'sub-05\t1\tc\t73\tB',
+  ].join('\n') + '\n');
+  const uneven = runGalleryTool('coinstac-sim-prep.tool.json', { bids_dir: bids, covariates: 'sex,scanner,age', site_column: 'site' });
+  assert.equal(uneven.status, 0, uneven.stderr);
+  const s3 = JSON.parse(uneven.result).summary;
+  assert.deepEqual(Object.values(s3.sites).map((s) => s.group), ['A', 'B']);
+  assert.deepEqual(s3.skipped, [{ participant: 'sub-04', why: 'missing site (site)' }]);
+  const covariateWarnings = s3.qaWarnings.filter((w) => /constant|categories/.test(w));
+  assert.equal(covariateWarnings.length, 2, JSON.stringify(s3.qaWarnings));
+  assert.match(covariateWarnings[0], /sex is constant at local1 \(B\)/);
+  assert.match(covariateWarnings[1], /scanner has different categories .*local0 \(A\): a, b; local1 \(B\): b, c/);
+
   const typo = runGalleryTool('coinstac-sim-prep.tool.json', { bids_dir: bids, covariates: 'age', rois: 'Left-Thalamus-Proper' });
   assert.notEqual(typo.status, 0);
   assert.match(typo.stderr, /no aseg\.stats has Left-Thalamus-Proper/);

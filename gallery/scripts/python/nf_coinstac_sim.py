@@ -134,9 +134,12 @@ def run(bids_dir: Path, subjects_dir: Path | None = None, covariates: str = "",
         if blank:
             skipped.append({"participant": pid, "why": f"missing covariate {', '.join(blank)}"})
             continue
+        if site_column and coerce(row.get(site_column)) == "":
+            skipped.append({"participant": pid, "why": f"missing site ({site_column})"})
+            continue
         included.append((pid, row, stats, cov))
     if not included:
-        raise SystemExit("no participant has both aseg.stats and complete covariates")
+        raise SystemExit("no participant has aseg.stats, complete covariates and a site")
 
     # Assign sites.
     if site_column:

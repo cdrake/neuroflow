@@ -120,9 +120,16 @@ def write_qa(path, title: str, sites: dict[str, list[str]], covariates: dict[str
                 warnings.append(f"Covariate {name}: {s} median is more than 1 SD from the pooled median.")
         else:
             body = _categorical_plot(by_site)
-            for s, vs in by_site.items():
-                if len({str(v) for v in vs}) == 1 and len(vs) > 1:
-                    warnings.append(f"Covariate {name} is constant at {s} ({vs[0]}); that site cannot estimate its effect.")
+            levels = {s: sorted({str(v) for v in vs}) for s, vs in by_site.items()}
+            text = any(isinstance(v, str) for vs in by_site.values() for v in vs)
+            # COINSTAC dummy-codes text per site, then averages coefficients by position.
+            if text and len({tuple(lv) for lv in levels.values()}) > 1:
+                warnings.append(f"Covariate {name} has different categories across sites ("
+                                + "; ".join(f"{s}: {', '.join(lv)}" for s, lv in levels.items())
+                                + "); COINSTAC may fail or average coefficients of different groups.")
+        for s, vs in by_site.items():
+            if len({str(v) for v in vs}) == 1 and len(vs) > 1:
+                warnings.append(f"Covariate {name} is constant at {s} ({vs[0]}); that site cannot estimate its effect.")
         sections.append(f"<section><h3>{html.escape(name)}</h3>{body}</section>")
     cov_html = "".join(sections)
 
