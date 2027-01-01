@@ -473,6 +473,24 @@ pub fn validate_workflow_value_with_tools(
         }
     }
 
+    if let Err(cycle) = step_order_steps(steps) {
+        let message = if cycle.len() == 1 {
+            format!(
+                "Dependency cycle: step {} depends on its own output.",
+                cycle[0]
+            )
+        } else {
+            format!("Dependency cycle among steps: {}.", cycle.join(", "))
+        };
+        issues.push(with_code(
+            with_hint(
+                error("steps", message),
+                "Break the cycle by removing or redirecting one of the step references.",
+            ),
+            "step-cycle",
+        ));
+    }
+
     if let Some(outputs) = root.get("outputs").and_then(Value::as_object) {
         for (output_name, output) in outputs {
             let reference = output.get("ref").and_then(Value::as_str).unwrap_or("");
@@ -575,8 +593,14 @@ pub fn step_order(workflow: &Value) -> Result<Vec<String>, String> {
         .get("steps")
         .and_then(Value::as_object)
         .ok_or("workflow has no steps object")?;
-    let ids: Vec<String> = steps.keys().cloned().collect();
-    let mut deps: HashMap<&str, HashSet<String>> = HashMap::new();
+    step_order_steps(steps)
+        .map_err(|cycle| format!("dependency cycle among steps: {}", cycle.join(", ")))
+}
+
+fn step_order_steps(steps: &serde_json::Map<String, Value>) -> Result<Vec<String>, Vec<String>> {
+    let ids: Vec<&str> = steps.keys().map(String::as_str).collect();
+    let known: HashSet<&str> = ids.iter().copied().collect();
+    let mut deps: HashMap<&str, HashSet<&str>> = HashMap::with_capacity(ids.len());
     for (id, step) in steps {
         let mut set = HashSet::new();
         for binding in step
@@ -586,39 +610,63 @@ pub fn step_order(workflow: &Value) -> Result<Vec<String>, String> {
             .flatten()
             .map(|(_, b)| b)
         {
-            if let Some(reference) = binding.get("ref").and_then(Value::as_str) {
-                let parts: Vec<&str> = reference.split('.').collect();
-                if parts.len() == 4 && parts[0] == "steps" {
-                    set.insert(parts[1].to_string());
-                }
+            if let Some(dep) = binding
+                .get("ref")
+                .and_then(Value::as_str)
+                .and_then(referenced_step)
+                .filter(|dep| known.contains(dep))
+            {
+                set.insert(dep);
             }
         }
-        deps.insert(id, set);
+        deps.insert(id.as_str(), set);
     }
-    let mut done: Vec<String> = Vec::new();
+    let mut done: Vec<String> = Vec::with_capacity(ids.len());
+    let mut done_set: HashSet<&str> = HashSet::with_capacity(ids.len());
     while done.len() < ids.len() {
-        let next = ids.iter().find(|id| {
-            !done.contains(id)
-                && deps[id.as_str()]
-                    .iter()
-                    .all(|d| done.contains(d) || !ids.contains(d))
-        });
+        let next = ids
+            .iter()
+            .copied()
+            .find(|id| !done_set.contains(id) && deps[id].iter().all(|d| done_set.contains(d)));
         match next {
-            Some(id) => done.push(id.clone()),
+            Some(id) => {
+                done_set.insert(id);
+                done.push(id.to_string());
+            }
             None => {
                 let stuck: Vec<&str> = ids
                     .iter()
-                    .filter(|id| !done.contains(id))
-                    .map(String::as_str)
+                    .copied()
+                    .filter(|id| !done_set.contains(id))
                     .collect();
-                return Err(format!(
-                    "dependency cycle among steps: {}",
-                    stuck.join(", ")
-                ));
+                return Err(cycle_members(&stuck, &deps));
             }
         }
     }
     Ok(done)
+}
+
+/// Steps in `stuck` that actually participate in a dependency cycle (can reach
+/// themselves through step references), preserving document order.
+fn cycle_members(stuck: &[&str], deps: &HashMap<&str, HashSet<&str>>) -> Vec<String> {
+    stuck
+        .iter()
+        .copied()
+        .filter(|&start| {
+            let mut visited: HashSet<&str> = HashSet::new();
+            let mut stack: Vec<&str> = deps[start].iter().copied().collect();
+            while let Some(node) = stack.pop() {
+                if node == start {
+                    return true;
+                }
+                if visited.insert(node) {
+                    stack.extend(deps[node].iter().copied());
+                }
+            }
+            false
+        })
+        .map(str::to_string)
+        .collect()
 }
 
 /// Plan steps follow [`step_order`]; a workflow with a dependency cycle keeps
@@ -1840,5 +1888,131 @@ mod tests {
             .find(|issue| issue.path.as_deref() == Some("steps.convert.stage"))
             .expect("expected a stage warning");
         assert_eq!(issue.severity, "warning");
+    }
+
+    fn cycle_workflow(steps: Value, output_ref: &str) -> (Value, Value) {
+        let workflow = serde_json::json!({
+            "neuroflow": "0.1.1", "kind": "workflow", "id": "demo/loop",
+            "version": "0.1.0", "description": "Cycle validation test",
+            "inputs": { "bids_dir": { "type": "core:directory", "description": "BIDS" } },
+            "steps": steps,
+            "outputs": { "result": { "type": "core:directory", "ref": output_ref } }
+        });
+        let tools = serde_json::json!([{
+            "id": "test.tools/tidy",
+            "inputs": { "bids_dir": { "type": "core:directory" } },
+            "outputs": { "bids_dir": { "type": "core:directory" } }
+        }]);
+        (workflow, tools)
+    }
+
+    #[test]
+    fn reports_dependency_cycles() {
+        let step = |r: &str| serde_json::json!({ "tool": "test.tools/tidy", "inputs": { "bids_dir": { "ref": r } } });
+        let cases = [
+            (
+                "two-step cycle",
+                serde_json::json!({ "a": step("steps.b.outputs.bids_dir"), "b": step("steps.a.outputs.bids_dir") }),
+                "steps.b.outputs.bids_dir",
+                "Dependency cycle among steps: a, b.",
+                "dependency cycle among steps: a, b",
+            ),
+            (
+                "self-dependency",
+                serde_json::json!({ "a": step("steps.a.outputs.bids_dir") }),
+                "steps.a.outputs.bids_dir",
+                "Dependency cycle: step a depends on its own output.",
+                "dependency cycle among steps: a",
+            ),
+            (
+                "waiting step excluded",
+                serde_json::json!({ "a": step("steps.b.outputs.bids_dir"), "b": step("steps.a.outputs.bids_dir"), "waiting": step("steps.a.outputs.bids_dir") }),
+                "steps.waiting.outputs.bids_dir",
+                "Dependency cycle among steps: a, b.",
+                "dependency cycle among steps: a, b",
+            ),
+            (
+                "two separate cycles",
+                serde_json::json!({ "a": step("steps.b.outputs.bids_dir"), "b": step("steps.a.outputs.bids_dir"), "d": step("steps.e.outputs.bids_dir"), "e": step("steps.d.outputs.bids_dir") }),
+                "steps.e.outputs.bids_dir",
+                "Dependency cycle among steps: a, b, d, e.",
+                "dependency cycle among steps: a, b, d, e",
+            ),
+            (
+                "bridge step between two cycles excluded",
+                serde_json::json!({
+                    "a": step("steps.b.outputs.bids_dir"),
+                    "b": step("steps.a.outputs.bids_dir"),
+                    "c": step("steps.b.outputs.bids_dir"),
+                    "d": { "tool": "test.tools/tidy", "inputs": { "bids_dir": { "ref": "steps.c.outputs.bids_dir" }, "other": { "ref": "steps.e.outputs.bids_dir" } } },
+                    "e": step("steps.d.outputs.bids_dir")
+                }),
+                "steps.e.outputs.bids_dir",
+                "Dependency cycle among steps: a, b, d, e.",
+                "dependency cycle among steps: a, b, d, e",
+            ),
+        ];
+        for (name, steps, output_ref, expected_msg, expected_order_err) in cases {
+            let (workflow, tools) = cycle_workflow(steps, output_ref);
+            let report = validate_workflow_value_with_tools(&workflow, Some(&tools));
+            assert!(!report.ok, "{name}: {report:?}");
+            let issues: Vec<_> = report
+                .issues
+                .iter()
+                .filter(|i| i.code.as_deref() == Some("step-cycle"))
+                .collect();
+            assert_eq!(issues.len(), 1, "{name}: {report:?}");
+            assert_eq!(issues[0].severity, "error", "{name}");
+            assert_eq!(issues[0].path.as_deref(), Some("steps"), "{name}");
+            assert_eq!(issues[0].message, expected_msg, "{name}");
+            assert!(issues[0].hint.is_some(), "{name}");
+            assert_eq!(
+                step_order(&workflow).unwrap_err(),
+                expected_order_err,
+                "{name}"
+            );
+        }
+    }
+
+    #[test]
+    fn ignores_acyclic_graphs_unknown_or_malformed_refs_and_fix_loop() {
+        let step = |r: &str| serde_json::json!({ "tool": "test.tools/tidy", "inputs": { "bids_dir": { "ref": r } } });
+        let cases = [
+            (
+                "reversed keys",
+                serde_json::json!({ "a": step("steps.b.outputs.bids_dir"), "b": step("steps.c.outputs.bids_dir"), "c": step("inputs.bids_dir") }),
+                true,
+            ),
+            (
+                "fixLoop",
+                serde_json::json!({
+                    "a": { "tool": "test.tools/tidy", "inputs": { "bids_dir": { "ref": "inputs.bids_dir" } }, "fixLoop": { "fixerStep": "fix", "maxIterations": 2 } },
+                    "fix": step("inputs.bids_dir")
+                }),
+                true,
+            ),
+            (
+                "unknown step ref",
+                serde_json::json!({ "a": step("steps.missing.outputs.bids_dir") }),
+                false,
+            ),
+            (
+                "malformed self ref",
+                serde_json::json!({ "a": step("steps.a.inputs.bids_dir") }),
+                false,
+            ),
+        ];
+        for (name, steps, expect_ok) in cases {
+            let (workflow, tools) = cycle_workflow(steps, "steps.a.outputs.bids_dir");
+            let report = validate_workflow_value_with_tools(&workflow, Some(&tools));
+            assert_eq!(report.ok, expect_ok, "{name}: {report:?}");
+            assert!(
+                !report
+                    .issues
+                    .iter()
+                    .any(|i| i.code.as_deref() == Some("step-cycle")),
+                "{name}: {report:?}"
+            );
+        }
     }
 }

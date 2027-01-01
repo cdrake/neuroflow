@@ -32,6 +32,51 @@ export interface StepRunState {
   stage?: string
 }
 
+function resolveStepOrder(workflow: { steps?: Record<string, { inputs?: Record<string, unknown> }> }): {
+  order: string[]
+  cycle: string[]
+} {
+  const steps = workflow.steps ?? {}
+  const ids = Object.keys(steps)
+  const known = new Set(ids)
+  const deps = new Map(ids.map((id) => {
+    const set = new Set<string>()
+    for (const binding of Object.values(steps[id]?.inputs ?? {})) {
+      const ref = (binding as { ref?: unknown } | null)?.ref
+      const parts = typeof ref === 'string' ? ref.split('.') : []
+      if (parts.length === 4 && parts[0] === 'steps' && parts[2] === 'outputs' && known.has(parts[1])) {
+        set.add(parts[1])
+      }
+    }
+    return [id, set]
+  }))
+  const done: string[] = []
+  const doneSet = new Set<string>()
+  while (done.length < ids.length) {
+    const next = ids.find((id) => !doneSet.has(id) && [...deps.get(id)!].every((d) => doneSet.has(d)))
+    if (!next) {
+      const stuck = ids.filter((id) => !doneSet.has(id))
+      const cycle = stuck.filter((start) => {
+        const visited = new Set<string>()
+        const stack = [...deps.get(start)!]
+        while (stack.length > 0) {
+          const node = stack.pop()!
+          if (node === start) return true
+          if (!visited.has(node)) {
+            visited.add(node)
+            for (const dep of deps.get(node)!) stack.push(dep)
+          }
+        }
+        return false
+      })
+      return { order: [...done, ...stuck], cycle }
+    }
+    doneSet.add(next)
+    done.push(next)
+  }
+  return { order: done, cycle: [] }
+}
+
 /**
  * The order the runtime runs steps in (neuroflow-core `step_order`): repeatedly
  * the first step, in document order, whose `steps.<id>.outputs.*` inputs are
@@ -40,21 +85,10 @@ export interface StepRunState {
  * (rejected by validation) leaves the rest in document order.
  */
 export function stepOrder(workflow: { steps: Record<string, { inputs?: Record<string, unknown> }> }): string[] {
-  const ids = Object.keys(workflow.steps)
-  const deps = new Map(ids.map((id) => {
-    const set = new Set<string>()
-    for (const binding of Object.values(workflow.steps[id].inputs ?? {})) {
-      const ref = (binding as { ref?: unknown } | null)?.ref
-      const parts = typeof ref === 'string' ? ref.split('.') : []
-      if (parts.length === 4 && parts[0] === 'steps' && ids.includes(parts[1])) set.add(parts[1])
-    }
-    return [id, set]
-  }))
-  const done: string[] = []
-  while (done.length < ids.length) {
-    const next = ids.find((id) => !done.includes(id) && [...deps.get(id)!].every((d) => done.includes(d)))
-    if (!next) return [...done, ...ids.filter((id) => !done.includes(id))]
-    done.push(next)
-  }
-  return done
+  return resolveStepOrder(workflow).order
+}
+
+/** Step ids that participate in a dependency cycle, in document order (empty if acyclic). */
+export function stepCycle(workflow: { steps?: Record<string, { inputs?: Record<string, unknown> }> }): string[] {
+  return resolveStepOrder(workflow).cycle
 }

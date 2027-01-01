@@ -301,6 +301,7 @@ impl Registry {
                 ));
             }
         }
+        neuroflow_core::step_order(workflow)?;
         Ok(())
     }
 }

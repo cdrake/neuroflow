@@ -2,6 +2,7 @@ import { invoke } from '@tauri-apps/api/core'
 import type { Binding, ToolDefinition, ValidationIssue, ValidationReport, WorkflowDocument, WorkflowPlan } from './neuroflow'
 import { isConstantBinding, isRefBinding } from './neuroflow'
 import { unknownFieldIssues } from './fields'
+import { stepCycle } from './progress'
 import { buildToolMap, resolveToolDefinition } from './registry'
 import { arrayElementType } from './typeCompatibility'
 import { SUPPORTED_SPEC_VERSIONS, compareQualifiers, qualifierIssues, resolveQualifiers, validateDocumentQualifiers } from './qualifiers'
@@ -160,6 +161,19 @@ export function validateWorkflowLocally(
         }
       }
     }
+  }
+
+  const cycle = stepCycle(workflow)
+  if (cycle.length > 0) {
+    issues.push({
+      severity: 'error',
+      path: 'steps',
+      message: cycle.length === 1
+        ? `Dependency cycle: step ${cycle[0]} depends on its own output.`
+        : `Dependency cycle among steps: ${cycle.join(', ')}.`,
+      hint: 'Break the cycle by removing or redirecting one of the step references.',
+      code: 'step-cycle'
+    })
   }
 
   for (const [outputName, output] of Object.entries(workflow.outputs)) {
