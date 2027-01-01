@@ -1009,6 +1009,113 @@ mod tests {
         assert_eq!(rejected["runnable"], false);
     }
 
+    #[test]
+    fn dependency_cycle_is_rejected_by_validate_plan_run_and_list() {
+        let scratch = Scratch(std::env::temp_dir().join(format!(
+            "neuroflow-server-cycle-{}-{}",
+            std::process::id(),
+            crate::util::new_run_id()
+        )));
+        fs::create_dir_all(&scratch.0).unwrap();
+        let root = scratch.0.canonicalize().unwrap();
+        fs::write(root.join("tidy.py"), "pass\n").unwrap();
+        let tool = json!({
+            "neuroflow": "0.1.1", "kind": "tool", "id": "neuroflow.gallery.tools/bids-tidy-names",
+            "version": "1.0.0",
+            "inputs": { "bids_dir": { "type": "core:directory" } },
+            "outputs": { "bids_dir": { "type": "core:directory" } },
+            "extensions": { "neuroflow/launch": { "kind": "script", "interpreter": "python3", "script": "tidy.py" } }
+        });
+        let workflow = json!({
+            "neuroflow": "0.1.1", "kind": "workflow", "id": "demo/loop", "version": "0.1.0",
+            "description": "Two steps that wait for each other", "inputs": {},
+            "steps": {
+                "a": { "tool": "neuroflow.gallery.tools/bids-tidy-names", "inputs": { "bids_dir": { "ref": "steps.b.outputs.bids_dir" } } },
+                "b": { "tool": "neuroflow.gallery.tools/bids-tidy-names", "inputs": { "bids_dir": { "ref": "steps.a.outputs.bids_dir" } } }
+            },
+            "outputs": { "result": { "type": "core:directory", "ref": "steps.b.outputs.bids_dir" } }
+        });
+        fs::write(root.join("tool.json"), tool.to_string()).unwrap();
+        fs::write(root.join("loop.json"), workflow.to_string()).unwrap();
+
+        let cfg = Config {
+            registry_dirs: vec![root.clone()],
+            spec_dir: None,
+            data_roots: vec![root.clone()],
+            sessions_root: root.join("runs"),
+            interpreters: HashMap::from([("python3".into(), std::env::current_exe().unwrap())]),
+            step_timeout: None,
+            summary_max_bytes: 1024,
+            interactive: false,
+            finish_on_cancel: false,
+        };
+        let registry =
+            Registry::load(&cfg.registry_dirs, &cfg.interpreters, cfg.interactive).unwrap();
+        let mut server = Server::new(cfg, registry);
+        let call = |s: &mut Server, name: &str, arguments: Value| -> Value {
+            let res = s
+                .call_tool(&json!({ "name": name, "arguments": arguments }))
+                .unwrap();
+            serde_json::from_str(res["content"][0]["text"].as_str().unwrap()).unwrap()
+        };
+
+        let validated = call(
+            &mut server,
+            "neuroflow_validate",
+            json!({ "document": workflow }),
+        );
+        assert_eq!(validated["valid"], false);
+        assert_eq!(validated["runnable"], false);
+        assert_eq!(validated["diagnostics"][0]["code"], "step-cycle");
+        assert_eq!(validated["diagnostics"][0]["pointer"], "/steps");
+        assert!(validated["diagnostics"][0]["hint"].is_string());
+
+        let planned = call(
+            &mut server,
+            "neuroflow_plan",
+            json!({ "workflow": workflow }),
+        );
+        assert_eq!(planned["runnable"], false);
+        assert!(planned["executionOrder"].is_null());
+        assert_eq!(planned["orderError"], "dependency cycle among steps: a, b");
+        assert_eq!(
+            planned["notRunnableReason"],
+            "dependency cycle among steps: a, b"
+        );
+        assert_eq!(planned["validation"]["valid"], false);
+        assert_eq!(planned["validation"]["runnable"], false);
+        let plan_ids: Vec<&str> = planned["plan"]["steps"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|s| s["id"].as_str().unwrap())
+            .collect();
+        assert_eq!(plan_ids, ["a", "b"]);
+
+        let ran = server
+            .call_tool(&json!({ "name": "neuroflow_run", "arguments": { "workflow": workflow, "inputs": {} } }))
+            .unwrap();
+        assert_eq!(ran["isError"], true);
+        assert!(ran["content"][0]["text"]
+            .as_str()
+            .unwrap()
+            .contains("step-cycle"));
+
+        let listed = server.list(&Map::new());
+        let item = listed["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|d| d["id"] == "demo/loop")
+            .unwrap();
+        assert_eq!(item["runnable"], false);
+        assert_eq!(
+            item["notRunnableReason"],
+            "dependency cycle among steps: a, b"
+        );
+        assert!(item["mcpName"].is_null());
+    }
+
     fn flags(ids: &[Value]) -> (Pending, Vec<Arc<AtomicBool>>) {
         let pending: Pending = Arc::default();
         for id in ids {

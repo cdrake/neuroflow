@@ -235,8 +235,9 @@ workflow output not marked `optional` (spec 0.1.3), `input-undeclared` when a
 binding references an undeclared workflow input, `output-ref-not-step` when a
 workflow output references something other than a step output,
 `local-id-invalid` when an input, context field, step or output name does not
-match the spec's local identifier pattern, or `constant-invalid` when a
-constant does not match the input's type, `enum`, `min` or `max`. Codes are stable across releases; match on `code`, not on the
+match the spec's local identifier pattern, `constant-invalid` when a
+constant does not match the input's type, `enum`, `min` or `max`, or
+`step-cycle` when steps form a dependency cycle. Codes are stable across releases; match on `code`, not on the
 message wording.
 
 The initialize/discover capability
